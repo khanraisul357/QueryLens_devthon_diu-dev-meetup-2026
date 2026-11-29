@@ -1,23 +1,23 @@
-const KEY = 'querylens.sql';
+const KEY = 'querylens.session';
 
 // Storage can be blocked (private windows, strict settings), so every access is guarded.
-export function loadSql() {
+export function loadSession() {
   try {
-    return localStorage.getItem(KEY);
+    return JSON.parse(localStorage.getItem(KEY)) || {};
   } catch {
-    return null;
+    return {};
   }
 }
 
-export function saveSql(sql) {
+export function saveSession(sql, dialect) {
   try {
-    localStorage.setItem(KEY, sql);
+    localStorage.setItem(KEY, JSON.stringify({ sql, dialect }));
   } catch {
     /* The draft is a convenience only. */
   }
 }
 
-export function clearSavedSql() {
+export function clearSession() {
   try {
     localStorage.removeItem(KEY);
   } catch {

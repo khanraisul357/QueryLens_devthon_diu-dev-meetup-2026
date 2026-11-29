@@ -1,8 +1,8 @@
 /** Runs the engine and appends an error step, so mistakes appear in the same timeline. */
-export function buildScript(sql, run) {
+export function buildScript(sql, dialect, run) {
   let result;
   try {
-    result = run(sql);
+    result = run(sql, dialect);
   } catch {
     result = {
       steps: [],
@@ -24,5 +24,5 @@ export function buildScript(sql, run) {
       error: result.error,
     });
   }
-  return { sql, steps, verifiable: result.verifiable };
+  return { sql, dialect, steps, verifiable: result.verifiable };
 }

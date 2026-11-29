@@ -25,7 +25,9 @@ export function runQuery(session, q, { outer = null, trace = false, prefix = '' 
     cache,
     src: session.src,
     cols: [],
+    dialect: session.dialect,
     aliases: new Set(q.items.filter((i) => i.alias).map((i) => lc(i.alias))),
+    aliasMap: new Map(q.items.filter((i) => i.alias).map((i) => [lc(i.alias), i.e])),
     runSub: (sub, context) => cache.get(sub) || runQuery(session, sub, { outer: context }),
   };
 
@@ -45,11 +47,13 @@ export function runQuery(session, q, { outer = null, trace = false, prefix = '' 
   return { cols: columns, rows: output.map((r) => ({ id: r.id, v: r.v })) };
 }
 
-function record(state, clause, title, detail, table, span) {
+function record(state, clause, title, detail, table, span, extra) {
   if (!state.trace) return;
   const { q, prefix } = state;
   state.session.push({
     clause: prefix + clause,
+    depth: prefix.split('Subquery').length - 1,
+    ...extra,
     title,
     detail,
     views: [table],
@@ -66,6 +70,7 @@ function context(state, unit, phase, extra) {
     outer: state.outer,
     run: state.runSub,
     aliases: state.aliases,
+    dialect: state.dialect,
     phase,
     ...extra,
   };
@@ -73,7 +78,8 @@ function context(state, unit, phase, extra) {
 
 function load(state, ref) {
   const table = state.session.table(ref.name, ref.span[0]);
-  return { table, cols: table.cols.map((c) => ({ t: ref.alias, n: c.name })), rows: table.rows };
+  const cols = table.cols.map((c) => ({ t: ref.alias, n: c.name, ty: c.type }));
+  return { table, cols, rows: table.rows };
 }
 
 function fromStage(state) {
@@ -117,7 +123,14 @@ function joinStage(state, rows, join) {
     let found = false;
     for (const r of right.rows) {
       const v = [...l.v, ...r.v];
-      const onContext = { cols, v, outer: state.outer, run: state.runSub, phase: 'ON' };
+      const onContext = {
+        cols,
+        v,
+        outer: state.outer,
+        run: state.runSub,
+        dialect: state.dialect,
+        phase: 'ON',
+      };
       if (!join.on || truth(ev(join.on, onContext))) {
         found = true;
         usedRight.add(r.id);
@@ -126,10 +139,11 @@ function joinStage(state, rows, join) {
     }
     if (found) continue;
     const padded = { id: l.id, v: [...l.v, ...emptyRight] };
-    if (join.type === 'LEFT') matched.push({ ...padded, state: 'new', why: 'No match, kept with NULLs' });
+    if (join.type === 'LEFT' || join.type === 'FULL')
+      matched.push({ ...padded, state: 'new', why: 'No match, kept with NULLs' });
     else if (join.type !== 'CROSS') lost.push({ ...padded, state: 'drop', why: 'No matching row' });
   }
-  if (join.type === 'RIGHT') {
+  if (join.type === 'RIGHT' || join.type === 'FULL') {
     for (const r of right.rows.filter((row) => !usedRight.has(row.id))) {
       matched.push({ id: r.id, v: [...emptyLeft, ...r.v], state: 'new', why: 'No match, kept with NULLs' });
     }
@@ -154,6 +168,7 @@ function joinStage(state, rows, join) {
     detail,
     view('joined rows', labelled, [...matched, ...lost]),
     join.span,
+    { source: { name: right.table.name, rows: right.rows.length } },
   );
   state.cols = cols;
   return matched.map((r) => ({ id: r.id, v: r.v }));
@@ -180,6 +195,7 @@ function showSubqueries(state, expr, clause, rows) {
         `The inner query ran once. ${clause} now uses its ${plural(result.rows.length, 'row')}.`,
         view('subquery result', result.cols, result.rows),
         expr.q.span,
+        { handoff: true },
       );
     } else {
       record(
@@ -198,11 +214,12 @@ function showSubqueries(state, expr, clause, rows) {
 function whereStage(state, rows) {
   const { where } = state.q;
   if (!where) return rows;
+  const alias = state.dialect.aliasInWhere ? { aliasMap: state.aliasMap } : undefined;
   showSubqueries(state, where, 'WHERE', rows);
   // With no rows there is nothing to test, but unknown columns must still be reported.
-  if (!rows.length) ev(where, context(state, { v: null }, 'WHERE'));
+  if (!rows.length) ev(where, context(state, { v: null }, 'WHERE', alias));
   const tested = rows.map((r) => {
-    const c = context(state, r, 'WHERE');
+    const c = context(state, r, 'WHERE', alias);
     const result = truth(ev(where, c));
     return {
       ...r,
@@ -234,9 +251,9 @@ function resolveAlias(state, e) {
   return copy;
 }
 
-/** Rejects columns that have many values inside a group (MySQL's ONLY_FULL_GROUP_BY). */
+/** Rejects columns that have many values inside a group, unless the database tolerates it. */
 function assertGrouped(state, expr) {
-  if (!expr || expr.t === 'agg') return;
+  if (!expr || expr.t === 'agg' || state.dialect.looseGrouping) return;
   const text = (e) => lc(state.src.slice(...e.span));
   if (state.keys.some((k) => text(k) === text(expr))) return;
   if (expr.t === 'col') {
@@ -257,7 +274,7 @@ function groupStage(state, rows) {
   const { q } = state;
   state.keys = (q.group || []).map((g) => {
     if (g.t === 'lit' && q.items[g.v - 1]?.e) return q.items[g.v - 1].e;
-    return g.t === 'col' ? resolveAlias(state, g) : g;
+    return g.t === 'col' && state.dialect.aliasInGroupBy ? resolveAlias(state, g) : g;
   });
   for (const item of q.items) {
     if (item.star)
@@ -268,13 +285,13 @@ function groupStage(state, rows) {
       );
     assertGrouped(state, item.e);
   }
-  assertGrouped(state, resolveAlias(state, q.having));
+  assertGrouped(state, q.having);
 
   const buckets = new Map();
   for (const row of rows) {
     const values = state.keys.map((key) => {
       const value = ev(key, context(state, row, 'GROUP BY'));
-      return typeof value === 'string' ? lc(value) : value;
+      return typeof value === 'string' && state.dialect.caseInsensitive ? lc(value) : value;
     });
     const bucket = JSON.stringify(values);
     if (!buckets.has(bucket)) buckets.set(bucket, []);
@@ -308,10 +325,11 @@ function havingStage(state, units) {
   const { q, src } = state;
   if (!q.having) return units;
   showSubqueries(state, q.having, 'HAVING', units);
-  const condition = resolveAlias(state, q.having);
+  const condition = q.having;
+  const alias = state.dialect.aliasInHaving ? { aliasMap: state.aliasMap } : undefined;
   const keys = state.keys || [];
   const tested = units.map((unit) => {
-    const c = context(state, unit, 'HAVING');
+    const c = context(state, unit, 'HAVING', alias);
     const result = truth(ev(condition, c));
     const size = unit.members ? unit.members.length : 1;
     const row = {
@@ -352,7 +370,7 @@ function selectStage(state, units, grouped) {
     if (!q.from) throw new SqlError('SELECT * needs a FROM clause.', '', item.span[0]);
     const before = picks.length;
     state.cols.forEach((c, index) => {
-      if (!item.tb || lc(c.t) === lc(item.tb)) picks.push({ label: c.n, index });
+      if ((!item.tb || lc(c.t) === lc(item.tb))) picks.push({ label: c.n, index });
     });
     if (picks.length === before) throw new SqlError(`Unknown table "${item.tb}".`, '', item.span[0]);
   }
@@ -367,11 +385,15 @@ function selectStage(state, units, grouped) {
     unit,
     v: picks.map((p) => (p.e ? ev(p.e, context(state, unit, 'SELECT', noAliases)) : unit.v[p.index])),
   }));
-  const columns = picks.map((p) => ({ label: p.label, n: p.label }));
+  const columns = picks.map((p) => ({
+    label: p.label,
+    n: p.label,
+    ty: p.e ? undefined : state.cols[p.index].ty,
+  }));
   record(
     state,
     'SELECT',
-    grouped ? 'Build one row per group' : 'Pick the columns',
+    q.group ? 'Build one row per group' : grouped ? 'Build one summary row' : 'Pick the columns',
     `Only now are the output columns produced: ${columns.map((c) => c.label).join(', ')}.`,
     view('selected', columns, output),
   );
@@ -383,7 +405,8 @@ function distinctStage(state, columns, output) {
   if (!state.q.distinct) return output;
   const seen = new Set();
   const tested = output.map((row) => {
-    const key = JSON.stringify(row.v).toLowerCase();
+    const text = JSON.stringify(row.v);
+    const key = state.dialect.caseInsensitive ? text.toLowerCase() : text;
     const duplicate = seen.has(key);
     seen.add(key);
     return {
@@ -427,8 +450,16 @@ function orderStage(state, columns, output) {
     for (let i = 0; i < readers.length; i++) {
       const x = a.keys[i];
       const y = b.keys[i];
-      // NULL sorts first in ascending order, as in MySQL.
-      const diff = x === null ? (y === null ? 0 : -1) : y === null ? 1 : cmp(x, y);
+      // Databases disagree on whether NULL sorts as the smallest or the largest value.
+      const nullRank = state.dialect.nullsFirst ? -1 : 1;
+      const diff =
+        x === null
+          ? y === null
+            ? 0
+            : nullRank
+          : y === null
+            ? -nullRank
+            : cmp(x, y, state.dialect.caseInsensitive);
       if (diff) return q.order[i].desc ? -diff : diff;
     }
     return 0;
@@ -437,27 +468,38 @@ function orderStage(state, columns, output) {
   const description = q.order
     .map((o) => `${src.slice(...o.e.span)} (${o.desc ? 'high to low' : 'low to high'})`)
     .join(', then ');
-  record(state, 'ORDER BY', 'Sort the rows', `Sorted by ${description}.`, view('sorted', columns, sorted));
+  const hasNull = keyed.some((k) => k.keys.includes(null));
+  const nulls = hasNull
+    ? ` ${state.dialect.name} treats NULL as the ${state.dialect.nullsFirst ? 'smallest' : 'largest'} value.`
+    : '';
+  record(
+    state,
+    'ORDER BY',
+    'Sort the rows',
+    `Sorted by ${description}.${nulls}`,
+    view('sorted', columns, sorted),
+  );
   return sorted;
 }
 
 function limitStage(state, columns, output) {
   const { q } = state;
-  if (q.limit === undefined) return output;
+  const name = q.limitName;
+  if (!name) return output;
   const offset = q.offset || 0;
-  const name = q.top ? 'TOP' : 'LIMIT';
+  const count = q.limit ?? Infinity;
   const tested = output.map((row, i) => {
-    const kept = i >= offset && i < offset + q.limit;
+    const kept = i >= offset && i < offset + count;
     const why = kept ? 'Inside the window' : i < offset ? 'Skipped by OFFSET' : 'Past the limit';
     return { ...row, kept, state: kept ? 'keep' : 'drop', why };
   });
   const skipped = offset ? `, after skipping ${offset}` : '';
-  const note = q.top ? ' TOP is SQL Server syntax. MySQL and PostgreSQL use LIMIT.' : '';
+  const title = count === Infinity ? `Skip ${plural(offset, 'row')}` : `Keep ${plural(count, 'row')}`;
   record(
     state,
     name,
-    `Keep ${plural(q.limit, 'row')}`,
-    `${name} cuts the list last${skipped}.${note}`,
+    title,
+    `${name} cuts the list last${skipped}.`,
     view('limit', columns, tested),
     q.clauses[name],
   );

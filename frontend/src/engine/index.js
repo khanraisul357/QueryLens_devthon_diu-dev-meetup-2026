@@ -5,14 +5,16 @@ import { createParser } from './parser.js';
 import { seed } from './seed.js';
 import { handlers } from './statements.js';
 import { lc } from './expression.js';
+import { getDialect } from './dialects.js';
 
 export const MAX_SQL_LENGTH = 5000;
 const MAX_STEPS = 250;
 
-function createSession(src) {
+function createSession(src, dialect) {
   let rowNumber = 1000;
   const session = {
     src,
+    dialect,
     db: seed(),
     tx: null,
     grants: [],
@@ -49,17 +51,20 @@ function createSession(src) {
 }
 
 /**
+ * @param {string} src the SQL script
+ * @param {string} [dialectId] which database's rules to follow
  * @returns {{steps: object[], error: object|null, verifiable: object|null}}
- * `verifiable` is set for a single successful MySQL-style SELECT that a real server can re-run.
+ * `verifiable` is set for a single successful MySQL SELECT that the server can re-run.
  */
-export function run(src) {
-  const session = createSession(src);
+export function run(src, dialectId = 'mysql') {
+  const dialect = getDialect(dialectId);
+  const session = createSession(src, dialect);
   let error = null;
   let statements = [];
   try {
     if (src.length > MAX_SQL_LENGTH)
       throw new SqlError('This script is longer than 5,000 characters.', 'Visualize a smaller part.');
-    statements = createParser(lex(src), src).all();
+    statements = createParser(lex(src, dialect), src, dialect).all();
     if (!statements.length)
       throw new SqlError('There is no SQL to run.', 'Type a statement or choose an example.');
     session.statementCount = statements.length;
@@ -75,7 +80,8 @@ export function run(src) {
     error = { message: known.message, hint: known.hint, pos: known.pos };
   }
   const [first] = statements;
-  const canVerify = !error && statements.length === 1 && first.t === 'select' && !first.top;
+  // The live check runs on MySQL, so only MySQL scripts are offered to it.
+  const canVerify = !error && dialect.id === 'mysql' && statements.length === 1 && first.t === 'select';
   const verifiable = canVerify ? { sql: src, ordered: !!first.order, ...session.result } : null;
   return { steps: session.steps, error, verifiable };
 }

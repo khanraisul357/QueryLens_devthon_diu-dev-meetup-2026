@@ -28,15 +28,17 @@ export function useKeyboard(player, run) {
       }
       if (target.matches('select, input, textarea')) return;
 
+      // Tabs and scrollable panels use the arrow keys themselves.
+      const ownsArrows = target.closest('[role="tab"], [data-arrows], #out, pre');
       if (key === ' ') {
         // A focused button keeps its own Space action, except in the step list.
         if (target.matches('button') && !target.closest('#steps')) return;
         event.preventDefault();
         if (!event.repeat) p.forward();
-      } else if ((key === 'ArrowRight' || key === 'ArrowLeft') && !target.matches('#out, pre')) {
+      } else if ((key === 'ArrowRight' || key === 'ArrowLeft') && !ownsArrows) {
         event.preventDefault();
         p.go(p.at + (key === 'ArrowRight' ? 1 : -1));
-      } else if (key === 'Home' || key === 'End') {
+      } else if ((key === 'Home' || key === 'End') && !target.closest('[data-arrows]')) {
         event.preventDefault();
         p.go(key === 'Home' ? 0 : p.steps.length - 1);
       }
