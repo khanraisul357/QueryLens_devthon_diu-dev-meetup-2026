@@ -11,17 +11,22 @@ export const show = (v) =>
           ? 'TRUE'
           : 'FALSE'
         : String(v);
-export const cmp = (a, b) => {
+export const cmp = (a, b, ignoreCase = true) => {
   if (typeof a === 'number' || typeof b === 'number') {
     const x = Number(a),
       y = Number(b);
     if (!Number.isNaN(x) && !Number.isNaN(y)) return x < y ? -1 : x > y ? 1 : 0;
   }
-  const x = String(a).toLowerCase(),
-    y = String(b).toLowerCase();
+  const fold = (v) => (ignoreCase ? String(v).toLowerCase() : String(v));
+  const x = fold(a),
+    y = fold(b);
   return x < y ? -1 : x > y ? 1 : 0;
 };
-export const truth = (v) => (v === null ? null : !!v && v !== '0');
+/** In a condition, text counts as the number it starts with, so 'abc' is FALSE. */
+export const truth = (v) => {
+  if (v === null) return null;
+  return typeof v === 'string' ? !!parseFloat(v) : !!v;
+};
 const neg = (v, n) => (v === null ? null : n ? !v : v);
 export const lc = (s) => s.toLowerCase();
 
@@ -39,7 +44,9 @@ export function findCol(cols, e) {
   return hits.length ? hits[0] : -1;
 }
 export function ev(e, c) {
-  // c: {cols,v,group,outer,run,where}
+  // c: {cols, v, group, outer, run, phase, aliases, aliasMap, dialect}
+  const { dialect } = c;
+  const compare = (a, b) => cmp(a, b, dialect.caseInsensitive);
   switch (e.t) {
     case 'lit':
       return e.v;
@@ -47,6 +54,9 @@ export function ev(e, c) {
       for (let s = c; s; s = s.outer) {
         const i = findCol(s.cols, e);
         if (i >= 0) return s.v ? s.v[i] : null;
+        // Some databases let this clause use a name created in SELECT.
+        const aliased = !e.tb && s.aliasMap?.get(lc(e.n));
+        if (aliased) return ev(aliased, { ...s, aliasMap: null });
       }
       const label = (e.tb ? e.tb + '.' : '') + e.n;
       if (c.aliases && c.aliases.has(lc(e.n)))
@@ -72,15 +82,21 @@ export function ev(e, c) {
         );
       if (!e.arg) return c.group.length;
       let a = c.group
-        .map((v) => ev(e.arg, { cols: c.cols, v, outer: c.outer, run: c.run, phase: 'another aggregate' }))
+        .map((v) =>
+          ev(e.arg, { cols: c.cols, v, outer: c.outer, run: c.run, dialect, phase: 'another aggregate' }),
+        )
         .filter((v) => v !== null);
-      if (e.distinct) a = [...new Map(a.map((v) => [lc(String(v)), v])).values()];
+      if (e.distinct)
+        a = [...new Map(a.map((v) => [dialect.caseInsensitive ? lc(String(v)) : v, v])).values()];
       if (e.fn === 'COUNT') return a.length;
       if (!a.length) return null;
-      if (e.fn === 'MIN') return a.reduce((m, v) => (cmp(v, m) < 0 ? v : m));
-      if (e.fn === 'MAX') return a.reduce((m, v) => (cmp(v, m) > 0 ? v : m));
+      if (e.fn === 'MIN') return a.reduce((m, v) => (compare(v, m) < 0 ? v : m));
+      if (e.fn === 'MAX') return a.reduce((m, v) => (compare(v, m) > 0 ? v : m));
       const sum = a.reduce((s, v) => s + Number(v), 0);
-      return round(e.fn === 'SUM' ? sum : sum / a.length);
+      if (e.fn === 'SUM') return round(sum);
+      return dialect.integerAverage && isInteger(e.arg, c)
+        ? Math.trunc(sum / a.length)
+        : round(sum / a.length);
     }
     case 'not': {
       const v = truth(ev(e.a, c));
@@ -92,21 +108,22 @@ export function ev(e, c) {
       const a = ev(e.a, c),
         b = ev(e.b, c);
       if (a === null || b === null) return null;
-      return neg(likeMatch(lc(String(a)), lc(String(b))), e.neg);
+      const fold = (v) => (dialect.likeInsensitive ? lc(String(v)) : String(v));
+      return neg(likeMatch(fold(a), fold(b)), e.neg);
     }
     case 'between': {
       const a = ev(e.a, c),
         l = ev(e.lo, c),
         h = ev(e.hi, c);
       if (a === null || l === null || h === null) return null;
-      return neg(cmp(a, l) >= 0 && cmp(a, h) <= 0, e.neg);
+      return neg(compare(a, l) >= 0 && compare(a, h) <= 0, e.neg);
     }
     case 'in': {
       const a = ev(e.a, c);
       const vals = e.q ? single(c.run(e.q, c), e) : e.items.map((x) => ev(x, c));
       if (!vals.length) return e.neg;
       if (a === null) return null;
-      if (vals.some((v) => v !== null && cmp(a, v) === 0)) return !e.neg;
+      if (vals.some((v) => v !== null && compare(a, v) === 0)) return !e.neg;
       return vals.includes(null) ? null : e.neg;
     }
     case 'exists':
@@ -133,17 +150,29 @@ export function ev(e, c) {
       const a = ev(e.l, c),
         b = ev(e.r, c);
       if (a === null || b === null) return null;
-      if ('+-*/%'.includes(e.op)) {
+      const isText = (v) => typeof v === 'string' && Number.isNaN(Number(v));
+      if (e.op === '||' || (e.op === '+' && dialect.concatPlus && (isText(a) || isText(b))))
+        return `${a}${b}`;
+      if (['+', '-', '*', '/', '%'].includes(e.op)) {
         const x = Number(a),
           y = Number(b);
         if (Number.isNaN(x) || Number.isNaN(y))
           throw new SqlError('Arithmetic needs numbers.', '', e.span[0]);
-        if ((e.op === '/' || e.op === '%') && y === 0) return null;
+        if ((e.op === '/' || e.op === '%') && y === 0) {
+          if (dialect.divideByZeroIsNull) return null;
+          throw new SqlError(
+            'Division by zero.',
+            `${dialect.name} stops the statement. MySQL and SQLite would return NULL.`,
+            e.span[0],
+          );
+        }
+        if (e.op === '/' && dialect.integerDivision && isInteger(e.l, c) && isInteger(e.r, c))
+          return Math.trunc(x / y);
         return round(
           e.op === '+' ? x + y : e.op === '-' ? x - y : e.op === '*' ? x * y : e.op === '/' ? x / y : x % y,
         );
       }
-      const d = cmp(a, b);
+      const d = compare(a, b);
       return {
         '=': d === 0,
         '<>': d !== 0,
@@ -157,6 +186,22 @@ export function ev(e, c) {
   }
 }
 const round = (n) => Math.round(n * 10000) / 10000;
+
+/** Whether an expression has a whole-number type, which decides how some databases divide. */
+function isInteger(e, c) {
+  if (e.t === 'lit') return Number.isInteger(e.v) && !e.decimal;
+  if (e.t === 'agg')
+    return e.fn === 'COUNT' || ((e.fn !== 'AVG' || c.dialect.integerAverage) && isInteger(e.arg, c));
+  if (e.t === 'bin')
+    return ['+', '-', '*', '/', '%'].includes(e.op) && isInteger(e.l, c) && isInteger(e.r, c);
+  if (e.t !== 'col') return false;
+  for (let s = c; s; s = s.outer) {
+    const i = findCol(s.cols, e);
+    if (i >= 0) return /INT|BIT/.test(s.cols[i].ty || '');
+  }
+  return false;
+}
+
 function likeMatch(s, p) {
   let i = 0,
     j = 0,

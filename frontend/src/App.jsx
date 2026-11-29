@@ -1,10 +1,10 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import Header from './components/Header.jsx';
 import SqlPanel from './components/SqlPanel.jsx';
 import StepList from './components/StepList.jsx';
 import Stage from './components/Stage.jsx';
 import Transport from './components/Transport.jsx';
-import { EXAMPLES } from './data/examples.js';
+import Dock from './components/Dock.jsx';
 import { usePlayer } from './hooks/usePlayer.js';
 import { useKeyboard } from './hooks/useKeyboard.js';
 import { useMysqlCheck } from './hooks/useMysqlCheck.js';
@@ -13,8 +13,13 @@ import { useMysqlCheck } from './hooks/useMysqlCheck.js';
 export default function App() {
   const player = usePlayer();
   const check = useMysqlCheck(player.verifiable);
+  const [dock, setDock] = useState({ tab: 'versions', size: 'min' });
   const stageRef = useRef(null);
-  const focusStage = () => stageRef.current?.focus({ preventScroll: true });
+  // In full-height mode the output is hidden, so focus rests on the page and Space still steps.
+  const focusStage = () => {
+    document.activeElement?.blur();
+    stageRef.current?.focus({ preventScroll: true });
+  };
 
   const runAndFocus = (sql) => {
     player.run(sql);
@@ -26,11 +31,19 @@ export default function App() {
   useKeyboard(player, runAndFocus);
 
   const step = player.steps[player.at];
-  const exampleIndex = EXAMPLES.findIndex(([, sql]) => sql === (player.editing ? player.draft : player.sql));
 
   return (
     <div className="app">
-      <Header exampleIndex={exampleIndex} onPick={runAndFocus} />
+      <Header
+        dialect={player.dialect}
+        modes={player.modes}
+        modeId={player.modeId}
+        onDialect={(id) => {
+          player.setDialect(id);
+          focusStage();
+        }}
+        onMode={runAndFocus}
+      />
       <main>
         <div className="left">
           <SqlPanel player={player} step={step} onRun={runAndFocus} />
@@ -43,7 +56,10 @@ export default function App() {
             }}
           />
         </div>
-        <Stage ref={stageRef} player={player} step={step} check={check} />
+        <div className="right">
+          <Stage ref={stageRef} player={player} step={step} check={check} hidden={dock.size === 'full'} />
+          <Dock dock={dock} setDock={setDock} player={player} afterClick={afterClick} />
+        </div>
       </main>
       <Transport player={player} step={step} afterClick={afterClick} />
       <div className="sr" aria-live="polite">

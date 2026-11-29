@@ -1,5 +1,5 @@
 import { Component } from 'react';
-import { clearSavedSql } from '../utils/storage.js';
+import { clearSession } from '../utils/storage.js';
 
 /** Last line of defence: a rendering fault never leaves a blank screen. */
 export default class ErrorBoundary extends Component {
@@ -10,7 +10,7 @@ export default class ErrorBoundary extends Component {
   }
 
   reset = () => {
-    clearSavedSql();
+    clearSession();
     window.location.reload();
   };
 
@@ -19,7 +19,7 @@ export default class ErrorBoundary extends Component {
     return (
       <div className="errbox" role="alert">
         <strong>QueryLens could not draw this step.</strong>
-        <p>Reload with the first example to continue.</p>
+        <p>Reload with the first mode to continue.</p>
         <button type="button" onClick={this.reset}>
           Reload
         </button>

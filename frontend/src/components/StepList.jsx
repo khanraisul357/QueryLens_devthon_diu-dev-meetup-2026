@@ -34,8 +34,10 @@ export default function StepList({ steps, at, onSelect }) {
                 onClick={(e) => onSelect(i, e)}
               >
                 <span className="n">{i + 1}</span>
-                <b>{step.clause}</b>
-                <span>{step.title}</span>
+                <span className="text">
+                  <b>{step.clause}</b>
+                  <span>{step.title}</span>
+                </span>
               </button>
             </li>
           </Fragment>
