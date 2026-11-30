@@ -4,23 +4,80 @@
 
 QueryLens is a one-screen tool for SQL learners. Write a query, press **Space**, and watch how it runs step by step: which rows are filtered out and why, how groups form, how tables join and how each table changes.
 
-Everything runs **in your browser**. No database installation, account or external database connection is needed.
+SQL is executed and visualized **in your browser**, so you can try QueryLens without installing a database. A **Spring Boot** backend can also compare MySQL `SELECT` results with a local MySQL server.
 
 > Built solo for **DIU Dev Meetup 2026**, Theme 7: **Smallest Possible Product** (one feature, one screen).
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) **22.12 or newer** (or 24) and [Git](https://git-scm.com).
+### Prerequisites
+
+| Tool | Version | Needed for |
+| --- | --- | --- |
+| [Git](https://git-scm.com) | Any recent | Cloning the project |
+| [Node.js](https://nodejs.org) | 22.12+ or 24 | Frontend |
+| [JDK](https://adoptium.net) | 17+ | Backend |
+| [MySQL](https://dev.mysql.com/downloads/) | 8+ | Backend result check |
+| [Spring Tool Suite](https://spring.io/tools) or [VS Code](https://code.visualstudio.com) | Any recent | Running the backend |
+
+> **Just want to try it?** Do steps 1 and 4 only. Java and MySQL are not needed for the visualization.
+
+### 1. Clone the project
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/QueryLens.git
-cd QueryLens/frontend
+cd QueryLens
+```
+
+### 2. Create the sample database
+
+Run this once in the project root, and enter your MySQL administrator password:
+
+```bash
+mysql -u root -p -e "source database/setup.sql"
+```
+
+You can also open `database/setup.sql` in MySQL Workbench and run it. It creates the `querylens_sandbox` database, resets its two sample tables and adds a read-only user for local use.
+
+### 3. Run the Spring Boot backend
+
+Choose **one** option.
+
+**Spring Tool Suite (STS)**
+
+1. **File → Import → Maven → Existing Maven Projects**.
+2. Select the `backend` folder and click **Finish**.
+3. Wait for Maven to download the dependencies.
+4. Right-click `QueryLensApplication.java` → **Run As → Spring Boot App**.
+
+**VS Code**
+
+1. Install **Extension Pack for Java** and **Spring Boot Extension Pack**.
+2. Open the `backend` folder and wait for the Java project to load.
+3. Open `QueryLensApplication.java` and click **Run**.
+
+**Terminal** (requires [Maven](https://maven.apache.org))
+
+```bash
+cd backend
+mvn spring-boot:run
+```
+
+The backend runs at **http://localhost:8080**. Keep it running.
+
+### 4. Run the React frontend
+
+Open a new terminal in the project root (the VS Code terminal works too):
+
+```bash
+cd frontend
 npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**.
-Vercel: ****
+Open **http://localhost:5173**. 
+
+To check the backend connection, choose **MySQL**, run the **SELECT** mode and go to the last step.
 
 ## How to use
 
@@ -74,6 +131,18 @@ Beginners see a query and its final result, but not what happens in between:
 - Every table version, an execution tree and a flow chart
 - Modes: SELECT pipeline, JOIN, Subquery, DDL and DML, TCL, DCL, Common mistake
 
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React, JavaScript, HTML, CSS |
+| Frontend tooling | Vite, npm, Vitest |
+| SQL visualization | Custom JavaScript engine (lexer, parser, executor) |
+| Backend | Java, Spring Boot (Web, JDBC, Validation) |
+| Database | MySQL (result check) |
+| Project setup and build | Spring Initializr, Maven |
+| IDE | Spring Tool Suite (STS); VS Code also works |
+
 ## Supported SQL
 
 | Area | Statements |
@@ -106,21 +175,25 @@ These databases are **simulated** for learning. QueryLens shows the *logical* or
 ## Architecture
 
 ```text
-                      Browser (React)
-
-  SQL editor ──► Lexer ──► Parser ──► Executor ──► List of steps
-                                         ▲               │
-                                    Sample data          ▼
-                                    + dialect      Player (Space, ← →)
-                                        rules            │
-                                                         ▼
+ Browser (React)
+ SQL editor ──► Lexer ──► Parser ──► Executor ──► Recorded steps
+                                        ▲               │
+                                  Sample data           ▼
+                                  + dialect      Player (Space, ← →)
+                                    rules               │
+                                                        ▼
                               Tables · Table versions · Tree · Flow chart
+                                        │
+                                        │  MySQL SELECT: POST /api/verify
+                                        ▼
+ Spring Boot (port 8080)  ──►  Query safety check  ──►  MySQL (read-only)
 ```
 
 1. The **lexer** splits SQL into tokens.
 2. The **parser** turns tokens into a structured statement and reports errors.
 3. The **executor** runs it on in-memory tables and records a snapshot at each step.
-4. The **UI** only displays those snapshots, so moving forward and backward is instant.
+4. The **UI** displays those snapshots, so moving forward and backward is instant.
+5. In MySQL mode, the **backend** runs a single `SELECT` on the sample database, and the app compares the two results.
 
 ## Project structure
 
@@ -151,47 +224,55 @@ QueryLens/
 │   │   ├── utils/             Highlighting, tree layout, storage
 │   │   └── styles/app.css
 │   └── test/                  Vitest tests
-└── backend/                   Optional Spring Boot server (not needed to run)
+├── backend/                   Spring Boot server (Maven)
+│   ├── pom.xml
+│   └── src/main/
+│       ├── java/com/afrobad/querylens/
+│       │   ├── QueryLensApplication.java
+│       │   └── feature/
+│       │       ├── VerifyController.java    /api/verify endpoint
+│       │       ├── VerifyService.java       Runs the query
+│       │       ├── SelectGuard.java         Allows safe SELECT only
+│       │       ├── VerifyRequest.java
+│       │       ├── VerifyResponse.java
+│       │       ├── ApiErrorHandler.java
+│       │       └── RejectedSqlException.java
+│       └── resources/
+│           ├── application.properties
+│           └── static/        Built frontend (optional)
+└── database/
+    └── setup.sql              Sample tables and read-only user
 ```
 
 ## Configuration
 
-**No configuration, environment variables, API keys or passwords are required.**
+The frontend needs **no environment variables or API keys**. It saves your last query and selected database in the browser's `localStorage`.
 
-The browser saves your last query and selected database in `localStorage`, on your device only.
+The backend reads these environment variables. Set them only if your MySQL setup differs from the local defaults in `application.properties`:
 
-<details>
-<summary><b>Optional:</b> compare results with a local MySQL server</summary>
+```properties
+QUERYLENS_DB_URL=jdbc:mysql://localhost:3306/querylens_sandbox
+QUERYLENS_DB_USER=querylens_reader
+QUERYLENS_DB_PASSWORD=your_password_here
+```
 
-In MySQL mode, a single `SELECT` can also be compared with a real MySQL server through the Spring Boot backend. Without it, the app shows "MySQL check unavailable" and all visualization steps still work.
+- **STS:** Run Configurations → your app → **Environment** tab.
+- **VS Code:** add them under `env` in `.vscode/launch.json`.
+- Never commit real passwords.
 
-You need JDK 17+, MySQL and Spring Tool Suite (or Maven).
-
-1. Create the sample database and a user that can only read it.
-2. Set these environment variables in your run configuration. Use your own values and never commit real passwords.
-
-   ```properties
-   QUERYLENS_DB_URL=jdbc:mysql://localhost:3306/querylens_sandbox
-   QUERYLENS_DB_USER=querylens_reader
-   QUERYLENS_DB_PASSWORD=your_password_here
-   ```
-
-3. In STS, run `QueryLensApplication` as a **Spring Boot App** (port 8080).
-4. Start the frontend as shown in Quick start.
-
-</details>
+If the backend or MySQL is not running, the app shows "MySQL check unavailable" and all visualization steps still work.
 
 ## Build and test
 
-Run these inside `frontend/`:
+Frontend commands, run inside `frontend/`:
 
 | Command | Purpose |
 | --- | --- |
 | `npm test` | Run the tests |
 | `npm run build` | Create the production build in `dist/` |
-| `npm run build:spring` | Optional: copy the build into the Spring Boot `static` folder |
+| `npm run build:spring` | Build into the Spring Boot `static` folder, so port 8080 serves the whole app |
 
-Test result: **101 passed, 25 skipped**. The skipped tests compare results with MySQL and need the optional server.
+Test result: **101 passed, 25 skipped**. The skipped tests compare results with MySQL and need the running backend. Backend tests, if included, run with `mvn test` inside `backend/`.
 
 ## Troubleshooting
 
@@ -200,6 +281,9 @@ Test result: **101 passed, 25 skipped**. The skipped tests compare results with 
 | `npm` is not recognized | Install Node.js, then reopen the terminal |
 | Unsupported engine, or Vite does not start | Check `node -v`; use 22.12+ or 24 |
 | `package.json` not found | Run the commands inside the `frontend` folder |
+| "MySQL check unavailable" | Check that MySQL and the backend are running, and that `setup.sql` was run |
+| `mysql` is not recognized | Use MySQL Workbench, or add MySQL's `bin` folder to `PATH` |
+| Port 8080 is busy | Stop the other program using it |
 | Port 5173 is busy | Open the address printed in the terminal |
 | Errors after copying `node_modules` from another computer | Delete `node_modules` and run `npm ci` |
 
@@ -208,7 +292,8 @@ Test result: **101 passed, 25 skipped**. The skipped tests compare results with 
 | Decision | Reason |
 | --- | --- |
 | One screen, one feature | Learners keep the query, the steps and the data in view together |
-| Own SQL engine in the browser | Intermediate rows must be visible, and setup stays at two commands |
+| Own SQL engine in the browser | Intermediate rows must be visible, and the visualizer is easy to try |
+| Spring Boot with a read-only MySQL user | Checks `SELECT` results without letting the app change data |
 | Record steps before showing them | Moving back and forth is predictable and easy to test |
 | Space to advance | Learners control the pace |
 | Small sample tables | Every row can be followed by eye |
@@ -234,8 +319,8 @@ Test result: **101 passed, 25 skipped**. The skipped tests compare results with 
 | [Atkinson Hyperlegible](https://fonts.google.com/specimen/Atkinson+Hyperlegible) | Body font | SIL OFL 1.1 |
 | [Bricolage Grotesque](https://fonts.google.com/specimen/Bricolage+Grotesque) | Heading font | SIL OFL 1.1 |
 | [IBM Plex Mono](https://fonts.google.com/specimen/IBM+Plex+Mono) | Code font | SIL OFL 1.1 |
-| [Spring Boot](https://spring.io/projects/spring-boot) | Optional backend | Apache 2.0 |
-| [MySQL Connector/J](https://github.com/mysql/mysql-connector-j) | Optional backend database driver | GPL 2.0 with Universal FOSS Exception |
+| [Spring Boot](https://spring.io/projects/spring-boot) | Backend | Apache 2.0 |
+| [MySQL Connector/J](https://github.com/mysql/mysql-connector-j) | MySQL database driver | GPL 2.0 with Universal FOSS Exception |
 
 - **Design inspiration:** existing SQL query visualizers and query-plan diagrams, including ByteByteGo's SQL Query Visualizer.
 - **AI assistance:** Claude (Anthropic) was used to help design, write and test the code and documentation.
