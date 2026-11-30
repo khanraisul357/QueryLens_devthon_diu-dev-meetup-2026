@@ -36,10 +36,11 @@ Must add a dot(.) after HTTPS code. It tells git to clone the the repository in 
 cd frontend
 npm install
 npm run dev
+Open: **http://localhost:5173** 
 ```
 
-Open: **http://localhost:5173** 
-Live Demo: **http://localhost:5173**
+
+Live Demo: **(https://querylens-nbo9o29vg-khanraisul357-3287s-projects.vercel.app?_vercel_share=gT4eGB12X75Yr1tSRDeGsEcVwKbBVEW2)**
 
 To check the backend connection, choose **MySQL**, run the **SELECT** mode and go to the last step.
 
