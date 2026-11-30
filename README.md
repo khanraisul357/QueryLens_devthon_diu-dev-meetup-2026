@@ -25,49 +25,12 @@ SQL is executed and visualized **in your browser**, so you can try QueryLens wit
 ### 1. Clone the project
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/QueryLens.git
-cd QueryLens
+--Create a folder inside Local Disk (C:) of your PC (Folder Name: QueryLens)
+--cd C:\QueryLens (navigate to project folder)
+--git clone [https://github.com/YOUR_USERNAME/QueryLens.git](https://github.com/khanraisul357/QueryLens_devthon_diu-dev-meetup-2026.git) .
+
+Must add a dot(.) after HTTPS code. It tells git to clone the the repository in the current directory instead of creating another folder.
 ```
-
-### 2. Create the sample database
-
-Run this once in the project root, and enter your MySQL administrator password:
-
-```bash
-mysql -u root -p -e "source database/setup.sql"
-```
-
-You can also open `database/setup.sql` in MySQL Workbench and run it. It creates the `querylens_sandbox` database, resets its two sample tables and adds a read-only user for local use.
-
-### 3. Run the Spring Boot backend
-
-Choose **one** option.
-
-**Spring Tool Suite (STS)**
-
-1. **File → Import → Maven → Existing Maven Projects**.
-2. Select the `backend` folder and click **Finish**.
-3. Wait for Maven to download the dependencies.
-4. Right-click `QueryLensApplication.java` → **Run As → Spring Boot App**.
-
-**VS Code**
-
-1. Install **Extension Pack for Java** and **Spring Boot Extension Pack**.
-2. Open the `backend` folder and wait for the Java project to load.
-3. Open `QueryLensApplication.java` and click **Run**.
-
-**Terminal** (requires [Maven](https://maven.apache.org))
-
-```bash
-cd backend
-mvn spring-boot:run
-```
-
-The backend runs at **http://localhost:8080**. Keep it running.
-
-### 4. Run the React frontend
-
-Open a new terminal in the project root (the VS Code terminal works too):
 
 ```bash
 cd frontend
@@ -75,7 +38,8 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. 
+Open: **http://localhost:5173** 
+Live Demo: **http://localhost:5173**
 
 To check the backend connection, choose **MySQL**, run the **SELECT** mode and go to the last step.
 
@@ -322,20 +286,12 @@ Test result: **101 passed, 25 skipped**. The skipped tests compare results with 
 | [Spring Boot](https://spring.io/projects/spring-boot) | Backend | Apache 2.0 |
 | [MySQL Connector/J](https://github.com/mysql/mysql-connector-j) | MySQL database driver | GPL 2.0 with Universal FOSS Exception |
 
-- **Design inspiration:** existing SQL query visualizers and query-plan diagrams, including ByteByteGo's SQL Query Visualizer.
-- **AI assistance:** Claude (Anthropic) was used to help design, write and test the code and documentation.
-
-All product and database names belong to their respective owners. QueryLens is not affiliated with them.
 
 ## Developer
 
 **Md. Raisul Islam Khan**
-Software Engineering undergraduate, Daffodil International University
-GitHub: [YOUR_USERNAME](https://github.com/YOUR_USERNAME)
-
-## License
-
-License not yet specified.
+Software Engineering Undergraduate, Daffodil International University
+GitHub: (https://github.com/khanraisul357)
 
 ---
 
