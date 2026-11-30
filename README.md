@@ -19,7 +19,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. That's it.
+Open **http://localhost:5173**. .
 
 ## How to use
 
