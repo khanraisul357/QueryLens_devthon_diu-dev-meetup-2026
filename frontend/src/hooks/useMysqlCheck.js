@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { verifyWithMysql } from '../utils/verify.js';
 
+const ENABLED = import.meta.env.VITE_MYSQL_CHECK !== 'off';
+
 /** Re-runs a single SELECT on the real database and compares the two results. */
-export function useMysqlCheck(verifiable) {
+export function useMysqlCheck(input) {
+  const verifiable = ENABLED ? input : null;
   const [answer, setAnswer] = useState(null);
 
   useEffect(() => {
