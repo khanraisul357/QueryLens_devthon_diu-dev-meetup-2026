@@ -290,7 +290,7 @@ Test result: **101 passed, 25 skipped**. The skipped tests compare results with 
 ## Developer
 
 **Md. Raisul Islam Khan**
-Software Engineering Undergraduate, Daffodil International University
+Department of Software Engineering, Daffodil International University
 GitHub: (https://github.com/khanraisul357)
 
 ---
