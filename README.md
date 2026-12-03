@@ -204,7 +204,6 @@ QueryLens/
 │       │       └── RejectedSqlException.java
 │       └── resources/
 │           ├── application.properties
-│           └── static/        Built frontend (optional)
 └── database/
     └── setup.sql              Sample tables and read-only user
 ```
