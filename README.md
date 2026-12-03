@@ -41,7 +41,7 @@ Open: **http://localhost:5173**
 
 
 Live Demo: **(https://querylens-nbo9o29vg-khanraisul357-3287s-projects.vercel.app?_vercel_share=gT4eGB12X75Yr1tSRDeGsEcVwKbBVEW2)**
-Devpost: 
+Devpost: https://devpost.com/software/querylens-937qrd
 Youtube: https://youtu.be/vLuKgUBQFBM
 To check the backend connection, choose **MySQL**, run the **SELECT** mode and go to the last step.
 
